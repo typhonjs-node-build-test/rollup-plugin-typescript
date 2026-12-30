@@ -6,7 +6,6 @@ npm-debug.log
 /.dts
 .vitest/
 /coverage
-/dist
 /env
 /html
 /node_modules
