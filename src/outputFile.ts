@@ -1,14 +1,9 @@
 import * as path from 'node:path';
-import ts from 'typescript';
+import type { API, EmitOutput } from 'typescript/sync';
 import type { SourceDescription } from 'rollup';
 
 export function normalizePath(fileName: string) {
   return fileName.split(path.win32.sep).join(path.posix.sep);
-}
-
-export function sourceKey(fileName: string) {
-  const key = normalizePath(path.resolve(fileName));
-  return ts.sys.useCaseSensitiveFileNames ? key : key.toLowerCase();
 }
 
 export function isDeclarationOutputFile(name: string) {
@@ -16,16 +11,23 @@ export function isDeclarationOutputFile(name: string) {
 }
 
 /** Capture emitted JS, maps and declaration assets without writing to disk. */
-export function createOutputStore() {
+export function createOutputStore(api: API) {
+  const caseSensitive = api.getCanonicalFileName('A') !== api.getCanonicalFileName('a');
+  const sourceKey = (fileName: string) => {
+    const key = normalizePath(path.resolve(fileName));
+    return caseSensitive ? key : key.toLowerCase();
+  };
   const files = new Map<string, string>();
   const sourceOutputs = new Map<string, string>();
-  const writeFile: ts.WriteFileCallback = (fileName, data, _bom, _onError, sourceFiles) => {
-    const output = path.resolve(fileName);
-    files.set(output, data);
-    if (/\.(?:[cm]?js|jsx)$/.test(output)) {
-      for (const source of sourceFiles ?? []) sourceOutputs.set(sourceKey(source.fileName), output);
+  function capture(outputFiles: EmitOutput['outputFiles']) {
+    for (const [fileName, { text, sourceFileName }] of outputFiles) {
+      const output = path.resolve(fileName);
+      files.set(output, text);
+      if (sourceFileName && /\.(?:[cm]?js|jsx)$/.test(output)) {
+        sourceOutputs.set(sourceKey(sourceFileName), output);
+      }
     }
-  };
+  }
   function load(id: string): SourceDescription | null {
     const output = sourceOutputs.get(sourceKey(id));
     if (!output) return null;
@@ -41,5 +43,5 @@ export function createOutputStore() {
     }
     return { code, map };
   }
-  return { files, writeFile, load };
+  return { files, capture, load };
 }

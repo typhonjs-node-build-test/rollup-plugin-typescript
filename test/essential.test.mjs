@@ -1,6 +1,6 @@
 import { afterEach, expect, test } from 'vitest';
 import { rollup, VERSION } from 'rollup';
-import ts from 'typescript';
+import { API, ScriptTarget, ModuleKind, JsxEmit } from 'typescript/sync';
 import typescript from '../src/index.ts';
 import { parseTypescriptConfig } from '../src/options/tsconfig.js';
 import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -69,7 +69,7 @@ async function evaluate(bundle) {
 
 // Compilation and resolution
 
-test('compiles TypeScript to ESM using the public package entry', async () => {
+test('compiles TypeScript to ESM using the plugin source entry', async () => {
   const p = project({ 'src/main.ts': 'export const answer: number = 42;' });
   const { bundle, warnings } = await build(p.input, { tsconfig: p.tsconfig });
   expect((await generate(bundle))[0].code).toContain('export');
@@ -148,9 +148,13 @@ test('resolves a Rollup raw importer ID using its ESM condition', async () => {
   const plugin = typescript({ tsconfig: join(root, 'tsconfig.json'), types: [] });
   plugin.buildStart.call({ meta: { watchMode: false }, warn() {}, error(message) { throw new Error(message); } });
   const importer = join(root, 'entry.mts');
-  expect(plugin.resolveId.call({}, '#dep', `${importer}?attributes=%7B%7D`, { importerRawId: importer }))
+  try {
+    expect(plugin.resolveId.call({}, '#dep', `${importer}?attributes=%7B%7D`, { importerRawId: importer }))
     .toBe(join(root, 'imported-import.ts'));
-  expect(plugin.load.call({}, `${importer}?attributes=%7B%7D`, { rawId: importer }).code).toContain('target');
+    expect(plugin.load.call({}, `${importer}?attributes=%7B%7D`, { rawId: importer }).code).toContain('target');
+  } finally {
+    plugin.buildEnd.call({});
+  }
 });
 
 test.skipIf(Number(VERSION.split('.')[0]) < 5)('loads TypeScript imported with Rollup 5 import attributes', async () => {
@@ -188,20 +192,20 @@ test('honors inherited compiler options, including modern module and JSX modes',
     'base.json': JSON.stringify({ compilerOptions: { target: 'es2018', module: 'es2022', jsx: 'react', jsxFactory: 'h' } })
   }, { extends: './base.json' });
   const parsed = parseTypescriptConfig(p.tsconfig, {}, false);
-  expect(parsed.options.target).toBe(ts.ScriptTarget.ES2018);
-  expect(parsed.options.module).toBe(ts.ModuleKind.ES2022);
+  expect(parsed.options.target).toBe(ScriptTarget.ES2018);
+  expect(parsed.options.module).toBe(ModuleKind.ES2022);
   const packageConfig = parseTypescriptConfig(join(fixtures, 'tsconfig-extends-module/tsconfig.json'), { types: [] }, false);
   expect(packageConfig.errors).toEqual([]);
-  expect(packageConfig.options.jsx).toBe(ts.JsxEmit.React);
+  expect(packageConfig.options.jsx).toBe(JsxEmit.React);
   const { bundle } = await build(join(p.root, 'src/main.tsx'), { tsconfig: p.tsconfig });
   expect((await generate(bundle))[0].code).toMatch(/h\(['"]div['"], null\)/);
 });
 
 test('accepts mixed numeric/string option overrides and nested precedence', async () => {
   const p = project({ 'src/main.ts': 'export const answer = 42;' }, { compilerOptions: { target: 'es2024' } });
-  const parsed = parseTypescriptConfig(p.tsconfig, { target: ts.ScriptTarget.ES2018, module: 'es2022' }, false);
-  expect(parsed.options.target).toBe(ts.ScriptTarget.ES2018);
-  expect(parsed.options.module).toBe(ts.ModuleKind.ES2022);
+  const parsed = parseTypescriptConfig(p.tsconfig, { target: ScriptTarget.ES2018, module: 'es2022' }, false);
+  expect(parsed.options.target).toBe(ScriptTarget.ES2018);
+  expect(parsed.options.module).toBe(ModuleKind.ES2022);
   const { bundle } = await build(p.input, { tsconfig: p.tsconfig, target: 'es2018', compilerOptions: { target: 'es2024' } });
   expect((await evaluate(bundle)).answer).toBe(42);
 });
@@ -327,7 +331,14 @@ test.each(['noEmit', 'emitDeclarationOnly'])('respects %s with noForceEmit and a
   const forced = await build(p.input, { tsconfig: p.tsconfig });
   expect((await generate(forced.bundle, { dir: join(p.root, 'dist') }))[0].code).toContain('42');
   const transpiler = { name: 'test-transpiler', transform(code, id) {
-    if (id === p.input) return ts.transpileModule(code, { compilerOptions: { module: ts.ModuleKind.ESNext } }).outputText;
+    if (id === p.input) {
+      const api = new API();
+      try {
+        return api.transpileModule(code, { fileName: id, compilerOptions: { module: ModuleKind.ESNext } }).outputText;
+      } finally {
+        api.close();
+      }
+    }
     return null;
   } };
   const { bundle } = await build(p.input, { tsconfig: p.tsconfig, noForceEmit: true, sourceMap: false }, {}, [transpiler]);

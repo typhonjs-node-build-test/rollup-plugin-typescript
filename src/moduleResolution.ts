@@ -1,13 +1,9 @@
-import ts from 'typescript';
-import type { CompilerOptions } from 'typescript';
+import { dirname } from 'node:path';
+import { ModuleKind } from 'typescript/sync';
+import type { ModuleResolver } from 'typescript/sync';
 
-/** Resolve imports with the same options and resolution cache used by the build. */
-export default function createModuleResolver(options: CompilerOptions) {
-  const cache = ts.createModuleResolutionCache(
-    process.cwd(), file => ts.sys.useCaseSensitiveFileNames ? file : file.toLowerCase(), options
-  );
-  return (moduleName: string, containingFile: string) => {
-    const mode = ts.getImpliedNodeFormatForFile(containingFile, undefined, ts.sys, options);
-    return ts.resolveModuleName(moduleName, containingFile, options, ts.sys, cache, undefined, mode).resolvedModule;
-  };
+/** Resolve Rollup's ESM imports using the native TypeScript resolver. */
+export default function createModuleResolver(resolver: ModuleResolver) {
+  return (moduleName: string, containingFile: string) =>
+    resolver.resolveModuleName(moduleName, dirname(containingFile), ModuleKind.ESNext).resolvedModule;
 }

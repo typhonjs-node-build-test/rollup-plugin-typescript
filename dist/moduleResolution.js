@@ -1,0 +1,7 @@
+import { dirname } from 'node:path';
+import { ModuleKind } from 'typescript/sync';
+/** Resolve Rollup's ESM imports using the native TypeScript resolver. */
+export default function createModuleResolver(resolver) {
+    return (moduleName, containingFile) => resolver.resolveModuleName(moduleName, dirname(containingFile), ModuleKind.ESNext).resolvedModule;
+}
+//# sourceMappingURL=moduleResolution.js.map

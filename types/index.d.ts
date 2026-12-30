@@ -1,6 +1,6 @@
 import type { FilterPattern } from '@rollup/pluginutils';
 import type { Plugin } from 'rollup';
-import type { CompilerOptions, CompilerOptionsValue, TsConfigSourceFile } from 'typescript';
+import type { RawCompilerOptions } from 'typescript/sync';
 
 export interface RollupTypescriptPluginOptions {
   /** Files to compile; defaults to TS files, and JS files when allowJs is enabled. */
@@ -17,15 +17,15 @@ export interface RollupTypescriptPluginOptions {
   noForceEmit?: boolean;
 }
 
-export interface FlexibleCompilerOptions extends CompilerOptions {
-  [option: string]: CompilerOptionsValue | TsConfigSourceFile | undefined | any;
+export interface FlexibleCompilerOptions extends RawCompilerOptions {
+  [option: string]: unknown;
 }
 
 export type EnumCompilerOptions = 'module' | 'moduleResolution' | 'newLine' | 'jsx' | 'target' | 'moduleDetection';
 
 /** Compiler options may use native enums or their tsconfig string equivalents. */
-export type JsonCompilerOptions = Omit<FlexibleCompilerOptions, EnumCompilerOptions> &
-  { [K in EnumCompilerOptions]?: string | CompilerOptions[K] };
+export type JsonCompilerOptions = Omit<RawCompilerOptions, EnumCompilerOptions> &
+  { [K in EnumCompilerOptions]?: string | RawCompilerOptions[K] } & { [option: string]: unknown };
 
 export type PartialCompilerOptions = Partial<FlexibleCompilerOptions> | JsonCompilerOptions;
 export type RollupTypescriptOptions = RollupTypescriptPluginOptions & PartialCompilerOptions;

@@ -2,6 +2,7 @@ import * as path from 'node:path';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { createFilter } from '@rollup/pluginutils';
+import { API } from 'typescript/sync';
 import createModuleResolver from './moduleResolution.js';
 import { getPluginOptions } from './options/plugin.js';
 import { emitParsedOptionsErrors, parseTypescriptConfig, validateCompilerOptions } from './options/tsconfig.js';
@@ -15,19 +16,35 @@ export default function typescript(options = {}) {
     let filter;
     let resolveModule;
     let emitted;
+    let api;
+    let resolver;
     let declarationOptions;
+    function disposeCompiler() {
+        const currentApi = api;
+        const currentResolver = resolver;
+        api = undefined;
+        resolver = undefined;
+        try {
+            currentResolver?.dispose();
+        }
+        finally {
+            currentApi?.close();
+        }
+    }
     return {
         name: 'typescript',
         buildStart() {
             if (this.meta.watchMode)
                 this.error('@rollup/plugin-typescript: Watch mode is not supported by this fork.');
-            config = parseTypescriptConfig(tsconfig, compilerOptions, noForceEmit);
-            emitParsedOptionsErrors(this, config);
-            validateCompilerOptions(this, config);
-            const opts = config.options;
-            declarationOptions = { ...opts };
+            disposeCompiler();
             let temporaryOutDir;
             try {
+                api = new API({ cwd: process.cwd() });
+                config = parseTypescriptConfig(tsconfig, compilerOptions, noForceEmit, api);
+                emitParsedOptionsErrors(this, config);
+                validateCompilerOptions(this, config);
+                const opts = config.options;
+                declarationOptions = { ...opts };
                 // With allowJs, TS otherwise refuses to emit over its input files, even with an in-memory writer.
                 if (opts.allowJs && !opts.outDir && !opts.noEmit && !opts.emitDeclarationOnly) {
                     temporaryOutDir = mkdtempSync(path.join(tmpdir(), 'rollup-typescript-'));
@@ -43,8 +60,13 @@ export default function typescript(options = {}) {
                 }
                 filter = createFilter(include || defaultInclude, exclusions, { resolve: filterRoot === false ? false : base });
                 config.fileNames = config.fileNames.filter(filter);
-                resolveModule = createModuleResolver(opts);
-                emitted = compile(this, config);
+                resolver = api.createModuleResolver(opts);
+                resolveModule = createModuleResolver(resolver);
+                emitted = compile(this, api, config, resolver);
+            }
+            catch (error) {
+                disposeCompiler();
+                throw error;
             }
             finally {
                 if (temporaryOutDir)
@@ -70,6 +92,13 @@ export default function typescript(options = {}) {
             if (!filter(rawId))
                 return null;
             return emitted.load(rawId);
+        },
+        buildEnd() {
+            disposeCompiler();
+        },
+        // A defensive fallback for consumers that close a bundle after a failed build.
+        closeBundle() {
+            disposeCompiler();
         },
         renderStart(outputOptions) {
             validateSourceMap(this, config.options, outputOptions, config.autoSetSourceMap);

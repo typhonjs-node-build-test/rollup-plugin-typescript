@@ -1,48 +1,26 @@
-import type typescript from 'typescript';
-import type { Diagnostic, FormatDiagnosticsHost } from 'typescript';
-
+import { flattenDiagnosticMessage } from 'typescript/sync';
+import type { Diagnostic } from 'typescript/sync';
 import type { RollupLog } from 'rollup';
 
-/**
- * Converts a Typescript type error into an equivalent Rollup warning object.
- */
-export default function diagnosticToWarning(
-  ts: typeof typescript,
-  host: FormatDiagnosticsHost | null,
-  diagnostic: Diagnostic
-) {
+/** Convert a native compiler diagnostic to a structured Rollup log. */
+export default function diagnosticToWarning(diagnostic: Diagnostic): RollupLog {
   const pluginCode = `TS${diagnostic.code}`;
-  const message = ts.flattenDiagnosticMessageText(diagnostic.messageText, '\n');
-
-  // Build a Rollup warning object from the diagnostics object.
   const warning: RollupLog = {
     pluginCode,
-    message: `@rollup/plugin-typescript ${pluginCode}: ${message}`
+    message: `@rollup/plugin-typescript ${pluginCode}: ${flattenDiagnosticMessage(diagnostic, '\n')}`
   };
-
-  if (diagnostic.file && diagnostic.start !== undefined) {
-    // Add information about the file location
-    const { line, character } = diagnostic.file.getLineAndCharacterOfPosition(diagnostic.start);
-
-    warning.loc = {
-      column: character,
-      line: line + 1,
-      file: diagnostic.file.fileName
-    };
-
-    if (host) {
-      // Extract a code frame from Typescript
-      const formatted = ts.formatDiagnosticsWithColorAndContext([diagnostic], host);
-      // Typescript only exposes this formatter as a string prefixed with the flattened message.
-      // We need to remove it here since Rollup treats the properties as separate parts.
-      let frame = formatted.slice(formatted.indexOf(message) + message.length);
-      const newLine = host.getNewLine();
-      if (frame.startsWith(newLine)) {
-        frame = frame.slice(frame.indexOf(newLine) + newLine.length);
-      }
-      warning.frame = frame;
+  const { fileName, startPosition, endPosition, sourceLines } = diagnostic;
+  if (fileName && startPosition) {
+    warning.loc = { file: fileName, line: startPosition.line + 1, column: startPosition.character };
+    if (sourceLines?.length) {
+      const width = String(sourceLines[sourceLines.length - 1].line + 1).length;
+      warning.frame = sourceLines.map(({ line, text }) => {
+        const source = `${String(line + 1).padStart(width)} | ${text}`;
+        if (line !== startPosition.line) return source;
+        const length = endPosition?.line === line ? Math.max(1, endPosition.character - startPosition.character) : 1;
+        return `${source}\n${' '.repeat(width)} | ${text.slice(0, startPosition.character).replace(/[^\t]/g, ' ')}${'^'.repeat(length)}`;
+      }).join('\n');
     }
   }
-
   return warning;
 }
